@@ -353,26 +353,7 @@ RUN pnpm --filter @paperclipai/server build:runtime \
 # standard image so downstream Cloud compositions inherit the same artifacts.
 # Grok's native executable stays an external sandbox prerequisite; this pack
 # contains only its launcher.
-FROM base AS runner-provider-pack
-# Unstamped local builds remain usable, but cannot qualify a remote pack.
-# Never invent a source revision to make an unqualified pack look verified.
-# The pack is ~2.5 GB of provider binaries that change only when a provider
-# version does, next to small files that change on every commit (the manifest
-# carries the source revision). Move the large files to their own tree so
-# production can copy them as a layer that stays identical between commits.
-# Normalized mtimes keep that layer's bytes identical when this stage reruns.
-# Railway: bind mounts are unsupported, so copy instead (stage output is copied selectively).
-COPY --from=runner-artifacts / /runner-artifacts
-RUN mkdir -p /provider-pack /provider-pack-large /provider-pack-transport \
-  && if [ -f /runner-artifacts/provider-pack/provider-pack.json ]; then \
-    cp -a /runner-artifacts/provider-pack/. /provider-pack/ \
-      && cp -a /runner-artifacts/provider-pack.archives /runner-artifacts/provider-pack.archive.json /provider-pack-transport/; \
-  else \
-    echo "Skipping remote provider pack: supply a full PAPERCLIP_BUILD_COMMIT to enable remote OpenCode/ACPX execution"; \
-  fi \
-  && cd /provider-pack \
-  && find . -type f -size +1048575c -exec sh -c 'mkdir -p "/provider-pack-large/$(dirname "$1")" && mv "$1" "/provider-pack-large/$1"' _ {} \; \
-  && find /provider-pack-large -exec touch -h -d @0 {} +
+# Railway: runner-provider-pack stage removed; production copies the pack from runner-artifacts-slim directly
 
 FROM base AS production
 ARG USER_UID=1000
@@ -411,9 +392,8 @@ COPY --chown=node:node --exclude=node_modules --from=build /app /app
 
 # Large provider binaries first, linked so the layer does not depend on the
 # per-commit /app layer above; then the small per-commit remainder of the pack.
-COPY --link --chown=0:0 --from=runner-provider-pack /provider-pack-large/ /opt/paperclip-runner/provider-pack/
-COPY --chown=0:0 --from=runner-provider-pack /provider-pack /opt/paperclip-runner/provider-pack
-COPY --from=runner-provider-pack /provider-pack-transport/ /opt/paperclip-runner/
+# Railway: one linked copy of the pack (slim = no remote transport archives) to fit the builder's disk.
+COPY --link --chown=0:0 --from=runner-artifacts-slim /provider-pack /opt/paperclip-runner/provider-pack
 ARG PAPERCLIP_BUILD_COMMIT=""
 ARG PAPERCLIP_MACOS_RUNTIME_INPUTS_DIGEST=""
 # Railway: bind mounts are unsupported, so copy instead.
